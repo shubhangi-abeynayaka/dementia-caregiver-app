@@ -1,65 +1,132 @@
-# 🩺 OrbitCare — Dementia Patient Tracking Platform
+# OrbitCare — Dementia Caregiver Tracking Platform
 
-A low-cost, subscription-free real-time monitoring system for tracking dementia patients using custom ESP32 + LoRa + GPS hardware. The system uses a **Transmitter** worn by the patient, a **Receiver** placed at home that bridges to MQTT, and a **web dashboard** for the caregiver.
+**Application version:** 1.0.0
 
----
+OrbitCare is a caregiver dashboard for monitoring location and status data from a patient-worn tracking device. The application combines a React web interface with a Node.js backend that receives device messages over MQTT, stores telemetry and incidents in SQLite, and streams updates to connected browsers with Socket.IO.
 
-## 📐 System Architecture
+> **Safety notice:** OrbitCare is a prototype, not a certified medical device or emergency-response service. Do not rely on it as the sole means of monitoring a person or responding to an emergency. Validate the complete hardware, network, and software setup before any use. The tracker and receiver firmware are not included in this repository.
 
-```
-┌──────────────────────────────────────────────────────────────────────┐
-│  PATIENT (Transmitter — ESP32 + LoRa + GPS + MPU-6050)              │
-│                                                                      │
-│  • Detects motion via IMU (1-second RMS window)                      │
-│  • Computes geofence zone from GPS + polygon centroid                │
-│  • Sends adaptive-interval LoRa packets (5 s / 10 s / 60 s / none) │
-│  • 3 buttons: Add Boundary Point · Reset Boundary · SOS             │
-└──────────────────────────────┬───────────────────────────────────────┘
-                               │ LoRa 433 MHz
-                               ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│  HOME (Receiver — ESP32 + LoRa + WiFi)                              │
-│                                                                      │
-│  • Bridges LoRa packets to MQTT (WiFi)                              │
-│  • Publishes: orbitcare/location · orbitcare/boundary               │
-│                orbitcare/signal                                      │
-│  • Subscribes: orbitcare/signal (receives RESET from app)           │
-│  • Physical BTN_RESET mutes false alarms locally                    │
-└──────────────────────────────┬───────────────────────────────────────┘
-                               │ MQTT (TCP 1883)
-                               ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│  BACKEND — Node.js / Express / SQLite / Socket.IO                   │
-│                                                                      │
-│  • Subscribes to all 3 orbitcare/* topics                           │
-│  • Persists boundary points keyed by hardware point_id              │
-│  • Broadcasts telemetry / signal events via Socket.IO               │
-│  • Publishes RESET / ALARM_OFF back to receiver on caregiver action │
-│  • REST API for history, geofence points, and signal commands       │
-└──────────────────────────────┬───────────────────────────────────────┘
-                               │ Socket.IO + HTTP
-                               ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│  FRONTEND — React 18 + Vite + Tailwind CSS                          │
-│                                                                      │
-│  • Live map with geofence overlay                                    │
-│  • Status cards, alarm panel, incident history                      │
-│  • False-alarm dismiss button → POST /api/signal/reset              │
-│  • Boundary points loaded from DB on startup (survives reloads)     │
-└──────────────────────────────────────────────────────────────────────┘
+## What it provides
+
+- **Live caregiver dashboard:** View the latest reported status, position, and signal information.
+- **Map and safe-zone display:** Show patient coordinates and the boundary received from the tracking system on Google Maps.
+- **Alert handling:** Display and sound alerts for reported boundary and SOS events, with controls to reset or dismiss an alarm.
+- **History and incidents:** Review telemetry and incident records persisted by the backend.
+- **Boundary management:** Receive boundary points from the device and manage the saved polygon through the app and API.
+- **Demo tools:** Simulate safe-zone breach and SOS events without a physical tracker.
+- **Configurable connections:** Set the backend address and adjust alert preferences in Settings.
+
+The device firmware determines and reports location status. The backend relays and records telemetry; it does not independently determine a geofence breach from GPS coordinates.
+
+## Architecture
+
+```text
+Patient tracker                 Receiver                  Backend
+ESP32 + GPS / LoRa  ── LoRa ──> ESP32 + Wi-Fi ── MQTT ──> Node.js / Express
+                                                               │
+                                                               ├── SQLite
+                                                               ├── REST API
+                                                               └── Socket.IO
+                                                                      │
+                                                                      ▼
+                                                            React caregiver app
+                                                            Google Maps display
 ```
 
----
+The frontend connects to the backend over HTTP and Socket.IO. The backend subscribes to device telemetry through an MQTT broker and publishes alarm commands back to the receiver. Hardware firmware and MQTT broker setup are managed separately from this repository.
 
-## 📡 MQTT Topics
+## Technology
 
-| Topic | Direction | Publisher | Subscriber |
-|---|---|---|---|
-| `orbitcare/location` | → backend | Receiver | Backend |
-| `orbitcare/boundary` | → backend | Receiver | Backend |
-| `orbitcare/signal` | ↔ both | Receiver / Backend | Backend / **Receiver** |
+| Area | Technologies |
+| --- | --- |
+| Frontend | React 18, Vite 8, React Router, Tailwind CSS |
+| Maps | Google Maps JavaScript API via `@react-google-maps/api` |
+| Realtime communication | Socket.IO client/server |
+| Backend | Node.js, Express 5, MQTT.js |
+| Persistence | SQLite |
+| Hardware link | LoRa between tracker and receiver; MQTT between receiver and backend |
 
-### `orbitcare/location` payload
+## Requirements
+
+- Node.js **20.19+** or **22.12+**, and npm
+- An MQTT broker reachable by the backend
+- A Google Maps API key with the Maps JavaScript API enabled to display maps
+- Compatible tracker and receiver hardware for live hardware telemetry
+
+Demo mode can be used without the tracker and receiver. Live hardware monitoring requires the receiver firmware to publish the message formats and MQTT topics described below.
+
+## Local development
+
+### 1. Configure the frontend
+
+From the repository root, install the frontend dependencies:
+
+```bash
+npm install
+```
+
+Copy `.env.example` to `.env` and set your Google Maps API key:
+
+```env
+VITE_GOOGLE_MAPS_API_KEY=your_google_maps_api_key
+```
+
+For a backend running at a non-default address, you can also set:
+
+```env
+VITE_BACKEND_URL=http://localhost:5000
+```
+
+The app otherwise tries `http://localhost:5000` and `http://localhost:5001`.
+
+### 2. Configure the backend
+
+Install backend dependencies:
+
+```bash
+cd server
+npm install
+```
+
+Create `server/.env` with the address of your MQTT broker:
+
+```env
+MQTT_BROKER_URL=mqtt://localhost:1883
+PORT=5000
+```
+
+Use the broker's actual host and port if it is not running on the same machine. The backend creates or updates its SQLite database at `server/orbitcare.db`.
+
+### 3. Start the services
+
+Start the backend from the `server` directory:
+
+```bash
+npm run dev
+```
+
+In a second terminal, start the frontend from the repository root:
+
+```bash
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000). The backend listens on port `5000` by default and tries `5001` if `5000` is already occupied. Set `PORT` in `server/.env` to choose another port.
+
+## MQTT integration
+
+The backend subscribes to these topics:
+
+| Topic | Direction | Purpose |
+| --- | --- | --- |
+| `orbitcare/location` | Receiver → backend | Location, status, and optional signal data |
+| `orbitcare/boundary` | Receiver → backend | Boundary points |
+| `orbitcare/signal_ch_1` | Receiver → backend | SOS and alarm status events |
+
+The backend publishes reset and alarm commands to `orbitcare/signal_ch_2`.
+
+### Example location message
+
 ```json
 {
   "device_id": "DEVICE-009",
@@ -72,290 +139,61 @@ A low-cost, subscription-free real-time monitoring system for tracking dementia 
   ]
 }
 ```
-Status values: `SAFE` · `ALERT_OUTSIDE` · `WARN_NO_BOUNDARY`
 
-### `orbitcare/boundary` payload (3 points per packet, up to 4 packets for 10 points)
+The receiver should publish boundary points in batches, for example:
+
 ```json
 {
-  "type": "BOUNDARY",
   "device_id": "DEVICE-009",
   "points": [
-    { "id": 1, "latitude": 6.822114000000, "longitude": 79.966147000000 },
-    { "id": 2, "latitude": 6.822890000000, "longitude": 79.966530000000 },
-    { "id": 3, "latitude": 6.823150000000, "longitude": 79.965900000000 }
+    { "id": 1, "latitude": 6.822114, "longitude": 79.966147 },
+    { "id": 2, "latitude": 6.822890, "longitude": 79.966530 },
+    { "id": 3, "latitude": 6.823150, "longitude": 79.965900 }
   ]
 }
 ```
-- Points arrive in **batches of 3** via LoRa. The backend accumulates all batches before using the polygon.
-- Maximum **10 boundary points**. An empty `points: []` means **RESET** (clear all).
-- All coordinates are transmitted at **12-decimal precision** and stored at full IEEE 754 double precision.
 
-### `orbitcare/signal` payload
-```json
-{ "device_id": "DEVICE-009", "command": "ALARM_ON" }
-```
-Commands: `SOS` · `ALARM_ON` · `ALARM_OFF` · `RESET`
+The backend accepts structured point objects and supported boundary array formats. Signal messages may provide a `command` or `status` of `ALARM_ON`, `ALARM_OFF`, `SOS`, or `RESET`. A caregiver reset is published on `orbitcare/signal_ch_2`; the receiver should handle it in its firmware.
 
----
+## Backend API
 
-## 🔁 Adaptive Location Update Interval (Transmitter)
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Check backend availability |
+| `GET` | `/api/history` | Retrieve telemetry history |
+| `POST` | `/api/history/clear` | Set the history-cleared time |
+| `GET` | `/api/incidents` | Retrieve logged incidents |
+| `GET` | `/api/geofence?device_id=<id>` | Retrieve the active boundary |
+| `GET` | `/api/geofence/points?device_id=<id>` | Retrieve saved boundary points |
+| `POST` | `/api/geofence` | Save a boundary; body includes `boundary` as latitude/longitude pairs |
+| `POST` | `/api/signal/reset` | Send a reset command to the receiver |
+| `POST` | `/api/signal/alarm` | Send `ALARM_ON` or `ALARM_OFF` to the receiver |
 
-The transmitter uses the **MPU-6050 IMU** to corroborate GPS-based zone detection:
+## Available scripts
 
-| GPS Zone | IMU `accRMS` | Update Interval |
-|---|---|---|
-| Person is **STILL** | — | **No send** (GPS unreliable, saves power) |
-| **Outside** geofence | any | **5 seconds** |
-| **Outer 20%** ring (near boundary) | `> 0.08 g` (fast movement) | **5 seconds** (escalated) |
-| **Outer 20%** ring (near boundary) | ≤ 0.08 g (slow/drifting) | **10 seconds** |
-| **Inner 80%** zone (safely inside) | any | **60 seconds** |
+Run frontend scripts from the repository root:
 
-Zone is computed relative to the **polygon centroid** and **max centroid-to-vertex radius**.
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start the Vite development server |
+| `npm run build` | Create the frontend production build |
+| `npm run preview` | Preview the production build locally |
 
----
+Run backend scripts from `server`:
 
-## 🗄️ Database Schema (SQLite — `orbitcare.db`)
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start the backend with nodemon |
+| `npm start` | Start the backend with Node.js |
 
-```sql
--- Location history (throttled: >5 m moved or status changed or >5 min elapsed)
-CREATE TABLE telemetry_logs (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  device_id  TEXT,
-  lat        REAL,   -- full IEEE 754 double precision
-  lng        REAL,
-  status     TEXT,
-  rssi       TEXT,
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
+## Data and deployment considerations
 
--- Alarm / SOS incidents
-CREATE TABLE incident_logs (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  device_id  TEXT,
-  event_type TEXT,
-  lat        REAL,
-  lng        REAL,
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
+- Telemetry, incident, boundary, and application-setting records are stored in the backend's SQLite database.
+- Some frontend preferences and history are also cached in browser `localStorage`.
+- The backend and MQTT broker must be reachable from the machines running the application and receiver.
+- Configure Google Maps keys and network access appropriately for the deployment environment.
+- This project does not provide production authentication or authorization. Add appropriate access controls, secure transport, and deployment hardening before exposing it beyond a trusted development network.
 
--- Full geofence polygon (rebuilt after each boundary packet batch)
-CREATE TABLE geofence_zones (
-  id           INTEGER PRIMARY KEY,
-  device_id    TEXT,
-  polygon_json TEXT,   -- JSON [[lat,lng], ...]
-  updated_at   DATETIME DEFAULT CURRENT_TIMESTAMP
-);
+## Contributing
 
--- Individual boundary points keyed by hardware-assigned point_id
--- Allows incremental accumulation of 3-point LoRa batches
-CREATE TABLE boundary_points (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  device_id  TEXT,
-  point_id   INTEGER,   -- 1-based ID from transmitter hardware
-  latitude   REAL,
-  longitude  REAL,
-  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE (device_id, point_id)
-);
-```
-
----
-
-## 🌐 REST API
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/health` | Server health check |
-| `GET` | `/api/geofence?device_id=` | Active polygon as `[[lat,lng],…]` |
-| `GET` | `/api/geofence/points?device_id=` | All boundary points `{id, latitude, longitude}[]` ordered by point_id |
-| `POST` | `/api/geofence` | Body: `{device_id, boundary: [[lat,lng],…]}` — save polygon |
-| `POST` | `/api/signal/reset` | Body: `{device_id}` — publish RESET to `orbitcare/signal` (mutes receiver alarm) |
-| `POST` | `/api/signal/alarm` | Body: `{device_id, command: "ALARM_ON"\|"ALARM_OFF"}` — explicit alarm control |
-| `GET` | `/api/history` | Telemetry history (last 100 rows) |
-| `POST` | `/api/history/clear` | Stamp history clear timestamp |
-| `GET` | `/api/incidents` | Incident log |
-
----
-
-## 🛠️ Tech Stack
-
-| Layer | Technology |
-|---|---|
-| **Frontend** | React 18, Vite, Tailwind CSS, Radix UI, Socket.IO client |
-| **Backend** | Node.js, Express 5, Socket.IO, MQTT.js, SQLite3 |
-| **Hardware** | ESP32, LoRa SX1276 (433 MHz), NEO-6M GPS, MPU-6050 IMU |
-| **Protocol** | LoRa (air), MQTT TCP 1883 (LAN), Socket.IO (browser) |
-| **Database** | SQLite (file: `server/orbitcare.db`) |
-
----
-
-## 💻 Getting Started
-
-### Prerequisites
-- [Node.js](https://nodejs.org/) v18+
-- A running MQTT broker on your local network (e.g. [Mosquitto](https://mosquitto.org/))
-- Google Maps API key (for map tiles)
-
-### 1. Clone and install
-
-```bash
-git clone https://github.com/YOUR_USERNAME/dementia-caregiver-app.git
-cd dementia-caregiver-app
-
-# Frontend dependencies
-npm install
-
-# Backend dependencies
-cd server
-npm install
-cd ..
-```
-
-### 2. Configure environment
-
-**Frontend** — create `.env` in the project root:
-```env
-VITE_GOOGLE_MAPS_API_KEY=your_google_maps_api_key
-VITE_BACKEND_URL=http://localhost:5000
-```
-
-**Backend** — create `.env` in `server/`:
-```env
-MQTT_BROKER_URL=mqtt://10.24.68.47:1883
-PORT=5000
-```
-
-Replace `10.24.68.47` with your MQTT broker's IP address (the one configured in the Receiver firmware).
-
-### 3. Run
-
-```bash
-# Terminal 1 — Backend
-cd server
-npm run dev
-
-# Terminal 2 — Frontend
-npm run dev
-```
-
-Frontend: `http://localhost:5173`  
-Backend: `http://localhost:5000`
-
----
-
-## 🔧 Hardware Configuration
-
-### Transmitter (`tx_code/tx_code.ino`)
-
-| Parameter | Value | Notes |
-|---|---|---|
-| `DEVICE_ID` | `"DEVICE-009"` | Must match Receiver |
-| `LORA_FREQ` | 433 MHz | |
-| `MAX_POINTS` | 10 | Boundary points hard limit |
-| `POINTS_PER_PACKET` | 3 | LoRa packet batch size |
-| `NEAR_BOUNDARY_RATIO` | 0.80 | 80% radius = inner safe zone |
-| `INTERVAL_OUTSIDE` | 5 000 ms | Outside fence → 5 s |
-| `INTERVAL_NEAR` | 10 000 ms | Near boundary → 10 s |
-| `INTERVAL_NEAR_IMU` | 5 000 ms | Near + high accRMS → 5 s |
-| `INTERVAL_SAFE` | 60 000 ms | Inside safe zone → 60 s |
-
-**Buttons on Transmitter:**
-- `BTN_ADD_POINT` (GPIO 4) — Short press: adds current GPS fix as a boundary point
-- `BTN_RESET` (GPIO 25) — Short press: delete last point · Long press (>2 s): clear all points
-- `BTN_SOS` (GPIO 27) — Press: send SOS emergency signal
-
-### Receiver (`Rx_code/Rx_code.ino`)
-
-| Parameter | Value |
-|---|---|
-| `DEVICE_ID` | `"DEVICE-009"` |
-| `MQTT_BROKER` | `10.24.68.47` |
-| `MQTT_PORT` | `1883` |
-| `TOPIC_BOUNDARY` | `orbitcare/boundary` |
-| `TOPIC_LOCATION` | `orbitcare/location` |
-| `TOPIC_SIGNAL` | `orbitcare/signal` (publish **and** subscribe) |
-
-**Button on Receiver:**
-- `BTN_RESET` (GPIO 4) — Clears SOS latch and mutes alarm locally (same effect as app dismiss button)
-
-**LEDs:**
-- Green ON → Safe
-- Red fast blink (150 ms) → SOS active
-- Red slow blink (500 ms) → Outside boundary alarm
-- All off → No boundary / idle
-
----
-
-## 🔕 False-Alarm Dismissal Flow
-
-1. Caregiver taps **"Dismiss Alarm"** in the web app
-2. Frontend calls `POST /api/signal/reset`
-3. Backend publishes `{"device_id":"DEVICE-009","command":"RESET"}` to `orbitcare/signal`
-4. **Receiver** picks up the MQTT message via its callback → clears SOS latch, turns LEDs off, publishes `RESET` acknowledgement
-5. Backend broadcasts `signal: RESET` via Socket.IO → all browser tabs immediately clear the alarm panel
-
-The same outcome happens if the caregiver presses the physical `BTN_RESET` on the receiver hardware.
-
----
-
-## 📁 Project Structure
-
-```
-dementia-caregiver-app/
-├── src/                          # React frontend
-│   ├── controllers/
-│   │   └── useDeviceController.js  # All device state + socket logic
-│   ├── models/
-│   │   ├── geofence.js             # Boundary validation & geometry
-│   │   └── telemetry.js            # Status normalisation
-│   ├── services/
-│   │   ├── apiService.js           # HTTP client with URL fallback
-│   │   └── socketService.js        # Socket.IO client wrapper
-│   ├── pages/
-│   │   ├── Dashboard.jsx
-│   │   ├── MapView.jsx
-│   │   ├── History.jsx
-│   │   └── Settings.jsx
-│   └── lib/
-│       └── geofence.js             # formatCoords (6 decimal places)
-│
-└── server/                       # Node.js backend
-    ├── config/
-    │   ├── db.js                   # SQLite migrations
-    │   ├── mqtt.js                 # MQTT broker connection
-    │   └── socket.js               # Socket.IO server
-    ├── repositories/
-    │   ├── geofenceRepository.js   # boundary_points + geofence_zones
-    │   ├── telemetryRepository.js
-    │   └── incidentRepository.js
-    ├── services/
-    │   ├── geofenceService.js      # processBoundaryPacket, zone checks
-    │   └── telemetryService.js     # MQTT message handlers
-    ├── controllers/
-    │   ├── geofenceController.js   # GET /points handler
-    │   └── signalController.js     # POST /reset, POST /alarm
-    ├── routes/
-    │   ├── geofence.js
-    │   ├── signal.js               # NEW
-    │   ├── history.js
-    │   └── incidents.js
-    └── server.js
-```
-
----
-
-## 🔢 GPS Coordinate Precision
-
-| Stage | Precision | Notes |
-|---|---|---|
-| Transmitter serial | 12 decimal places | `snprintf("%.12f", value)` |
-| LoRa packet | 12 decimal places | JSON string in packet |
-| Receiver → MQTT | IEEE 754 double | ArduinoJson `as<double>()` |
-| Backend DB | IEEE 754 double | SQLite REAL column |
-| Frontend display | **6 decimal places** | ~0.1 m resolution |
-
----
-
-## 👥 Team
-
-This project was built as part of a University Engineering Module.
+Keep changes focused and document user-visible behavior. Before submitting frontend changes, run `npm run build` from the repository root. For backend changes, verify the backend starts with the required MQTT configuration and exercise the relevant API or message flow.
